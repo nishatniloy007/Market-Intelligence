@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Polar Sales Buddy</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+  <style>
+    :root { --brand-red:#D32F2F; --brand-white:#fff; }
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,"Helvetica Neue",Arial;}
+    #navbar{position:fixed;top:0;left:0;right:0;height:56px;background:var(--brand-red);color:#fff;
+      display:flex;align-items:center;gap:10px;padding:0 14px;box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:1000}
+    #navbar img{height:34px}
+    #navbar .title{font-weight:700;letter-spacing:.3px}
+    #map{height:100vh;width:100%;margin-top:56px}
+
+    /* Side panel (desktop) / bottom drawer (mobile) */
+    #sidePanel{position:fixed;right:12px;top:70px;width:330px;max-height:72vh;overflow:auto;background:#fff;
+      border-radius:14px;box-shadow:0 8px 20px rgba(0,0,0,.2);padding:12px;z-index:1001;transition:transform .28s}
+    #sidePanel.collapsed{transform:translateX(360px)}
+    #toggleSide{position:fixed;right:12px;top:70px;z-index:1002;display:none;background:var(--brand-red);color:#fff;border:0;
+      padding:8px 10px;border-radius:10px}
+    .legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+    .legend span{display:flex;align-items:center;gap:6px;font-size:12px}
+    .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+    .filters{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin:8px 0}
+    .filters label{font-size:13px}
+    input[type=text]{width:100%;padding:8px 10px;border:1px solid #ddd;border-radius:10px}
+    .btn{background:var(--brand-red);color:#fff;border:0;padding:8px 10px;border-radius:10px;cursor:pointer}
+    .btn.ghost{background:#eee;color:#333}
+    .accordion{cursor:pointer;padding:8px 10px;border:0;width:100%;text-align:left;background:#f3f3f3;border-radius:10px;margin-top:8px;font-weight:600}
+    .panel{display:none}
+    #monthLabel{font-size:12px;margin-left:6px}
+
+    /* Details bottom drawer */
+    #details{position:fixed;left:0;right:0;bottom:-70vh;background:#fff;border-top-left-radius:14px;border-top-right-radius:14px;
+      box-shadow:0 -6px 18px rgba(0,0,0,.2);z-index:1002;max-height:70vh;overflow:auto;padding:12px;transition:bottom .32s}
+    #details.active{bottom:0}
+    .visit-btn{background:var(--brand-red);color:#fff;border:0;padding:8px 12px;border-radius:10px;cursor:pointer}
+    .chip{display:inline-block;background:#eee;border-radius:999px;padding:2px 8px;margin:2px 6px 6px 0;font-size:12px}
+    img.shopfront{width:100%;border-radius:10px;margin-top:8px}
+
+    @media (max-width: 900px){
+      #sidePanel{left:12px;right:12px;top:auto;bottom:14px;width:auto}
+      #toggleSide{display:block}
+    }
+  </style>
+</head>
+<script>
+document.addEventListener('contextmenu', event => event.preventDefault());
+document.onkeydown = function(e) {
+  if (e.keyCode == 123) return false; // F12
+  if (e.ctrlKey && e.shiftKey && e.keyCode == 'I'.charCodeAt(0)) return false;
+};
+</script>
+
+<body>
+  <div id="navbar">
+    <img src="https://upload.wikimedia.org/wikipedia/en/2/27/Polar_Ice_Cream_Logo.png" alt="Polar Logo">
+    <div class="title">Polar Sales Buddy</div>
+  </div>
+
+  <button id="toggleSide" onclick="document.getElementById('sidePanel').classList.toggle('collapsed')">☰ Filters</button>
+  <div id="map"></div>
+
+  <div id="sidePanel">
+    <input id="searchBox" type="text" placeholder="Search (shop, retailer, fridge, ASE, MDR, route, address)" oninput="applySearch()" />
+    <div class="legend">
+      <span><i class="dot" style="background:red"></i> Polar</span>
+      <span><i class="dot" style="background:green"></i> Retailer Own</span>
+      <span><i class="dot" style="background:lightblue"></i> Igloo</span>
+      <span><i class="dot" style="background:blue"></i> Savoy</span>
+      <span><i class="dot" style="background:purple"></i> Za & Zee</span>
+      <span><i class="dot" style="background:orange"></i> Bellissimo</span>
+      <span><i class="dot" style="background:pink"></i> Lavelo</span>
+      <span><i class="dot" style="background:gray"></i> Other</span>
+    </div>
+
+    <div class="filters">
+      <label><input type="checkbox" id="polar" checked onchange="applyFilters()"> Polar</label>
+      <label><input type="checkbox" id="own" checked onchange="applyFilters()"> Retailer Own</label>
+      <label><input type="checkbox" id="igloo" checked onchange="applyFilters()"> Igloo</label>
+      <label><input type="checkbox" id="savoy" checked onchange="applyFilters()"> Savoy</label>
+      <label><input type="checkbox" id="zaandzee" checked onchange="applyFilters()"> Za & Zee</label>
+      <label><input type="checkbox" id="bellisimo" checked onchange="applyFilters()"> Bellissimo</label>
+      <label><input type="checkbox" id="lavelo" checked onchange="applyFilters()"> Lavelo</label>
+      <label><input type="checkbox" id="competitor" checked onchange="applyFilters()"> Other</label>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;margin:8px 0">
+      <label>Month Heatmap:</label>
+      <input type="range" min="0" max="5" value="0" id="monthSlider" oninput="updateMonthlyHeat()">
+      <span id="monthLabel">Jan</span>
+      <button class="btn ghost" onclick="toggleHeatmap()">Toggle Heatmap</button>
+    </div>
+
+    <button class="accordion" onclick="toggleAccordion(this)">Sales Comparison (This Year vs Last Year)</button>
+    <div class="panel"><canvas id="comparisonChart" height="180"></canvas></div>
+  </div>
+
+  <div id="details"></div>
+
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <script>
+    const polarData = [
+{ shop:"Bismillah store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/5968", lat:23.571024, lng:90.521708, ase:"Nishat Rahman Chowdhury", route:"Gulzar Enterprise", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Ms Amena store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198269", lat:23.579372, lng:90.507316, ase:"Nishat Rahman Chowdhury", route:"Gulzar Enterprise", mdr:"", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Haji General Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/200/220399", lat:23.589527, lng:90.500188, ase:"Nishat Rahman Chowdhury", route:"Koroitola", mdr:"Apon", monthlySales:[8, 13, 18, 23, 28, 33]},
+{ shop:"Kamal Library", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/182222", lat:23.590256, lng:90.501193, ase:"Nishat Rahman Chowdhury", route:"Gulzar Enterprise", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Sabiha Store (G)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1710638", lat:23.591239, lng:90.500633, ase:"Nishat Rahman Chowdhury", route:"Gulzar Enterprise", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Nisat Telecom", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/1905706", lat:23.591750, lng:90.502293, ase:"Nishat Rahman Chowdhury", route:"Koroitola", mdr:"Apon", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Madina -G", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/UG/300/2200329", lat:23.591813, lng:90.502339, ase:"Nishat Rahman Chowdhury", route:"Gulzar Enterprise", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Bismillah Store (Fokir Bari Mor)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1173", lat:23.591902, lng:90.501291, ase:"Nishat Rahman Chowdhury", route:"Koroitola", mdr:"Apon", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Ma Babar Dua V/S (G)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197434", lat:23.595506, lng:90.493333, ase:"Nishat Rahman Chowdhury", route:"Gulzar Enterprise", mdr:"", monthlySales:[16, 21, 26, 31, 36, 41]},
+{ shop:"Sanjida Store (Bangla Bazar Dying Road)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1710122", lat:23.595821, lng:90.504632, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Ashik store (Sukuk Potti)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/191884", lat:23.596353, lng:90.497045, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[18, 23, 28, 33, 38, 43]},
+{ shop:"Sohan store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/195755", lat:23.597319, lng:90.498498, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Maa store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1606809", lat:23.597456, lng:90.497013, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Pentu Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1708537", lat:23.598155, lng:90.493972, ase:"Nishat Rahman Chowdhury", route:"Shohid Nagar", mdr:"Apon", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Nazrul Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1710366", lat:23.598270, lng:90.493120, ase:"Nishat Rahman Chowdhury", route:"Shohid Nagar", mdr:"Apon", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Sikder Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1710908", lat:23.598641, lng:90.498867, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Amir Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/183712", lat:23.598774, lng:90.496639, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"New Mim Store (G)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/199/1261", lat:23.602695, lng:90.501475, ase:"Nishat Rahman Chowdhury", route:"Nitaiganj", mdr:"Apon", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Arnob Telecom & V/S", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198576", lat:23.603575, lng:90.504027, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Lamiya store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/110/180637", lat:23.603614, lng:90.501019, ase:"Nishat Rahman Chowdhury", route:"Nitaiganj", mdr:"Apon", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Ma Jannat Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197599", lat:23.603631, lng:90.502757, ase:"Nishat Rahman Chowdhury", route:"Nitaiganj", mdr:"Apon", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"M H Confectionary", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/6288", lat:23.604562, lng:90.504449, ase:"Nishat Rahman Chowdhury", route:"Nitaiganj", mdr:"Apon", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Munna store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/115/1701975", lat:23.604931, lng:90.504626, ase:"Nishat Rahman Chowdhury", route:"Nitaiganj", mdr:"Apon", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Ikra Ethan (Paik Para)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198503", lat:23.605170, lng:90.494716, ase:"Nishat Rahman Chowdhury", route:"Jollarpar to Paikpara", mdr:"Apon", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Makka madina 2", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/184214", lat:23.605408, lng:90.495960, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Toeob Store", retailer:"1330089018", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198213", lat:23.606277, lng:90.503762, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Apon", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Madina Food Fiar (G)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/180444", lat:23.606420, lng:90.503084, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Apon", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Loknath Store (RK Das Road)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/110/180586", lat:23.606874, lng:90.503766, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Apon", monthlySales:[8, 13, 18, 23, 28, 33]},
+{ shop:"Ramjan Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197694", lat:23.607433, lng:90.495397, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Khaddo Vandar", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/SA/280/2414301", lat:23.607524, lng:90.502649, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Apon", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Sami General Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2210311", lat:23.607704, lng:90.500764, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Sohel store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/5971", lat:23.607999, lng:90.502491, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Babul Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1709809", lat:23.609597, lng:90.488996, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Hasan Store (Baburail)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2210295", lat:23.609808, lng:90.489903, ase:"Nishat Rahman Chowdhury", route:"1 no Baburail", mdr:"Asadullah", monthlySales:[16, 21, 26, 31, 36, 41]},
+{ shop:"Badsha store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2211344", lat:23.610214, lng:90.485653, ase:"Nishat Rahman Chowdhury", route:"1 no Baburail", mdr:"Asadullah", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Abir Enterprises (Sutar Dokan)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/200/220781", lat:23.615626, lng:90.501566, ase:"Nishat Rahman Chowdhury", route:"Tanbazar", mdr:"Tanmoy", monthlySales:[18, 23, 28, 33, 38, 43]},
+{ shop:"Sabiha Store (G)", retailer:"", phone:"1947994677", address:"Shah Cement Factory", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/184676", lat:23.571024, lng:90.521708, ase:"Nishat Rahman Chowdhury", route:"Mokterpur", mdr:"Rabbi", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Ms Amir store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/1910000", lat:23.580555, lng:90.504018, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Raja Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/341/1540", lat:23.610043, lng:90.487675, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Lipson Conf.", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/341/1702518", lat:23.571818, lng:90.517930, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Rabbi", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Faruque Telecom", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/196097", lat:23.606744, lng:90.494415, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Mayer Doa Store", retailer:"", phone:"1729182107", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/110/180728", lat:23.607186, lng:90.447455, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Econ Telecom & Varitise store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/191406", lat:23.609611, lng:90.482867, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Apon", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Tipu Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/341/1804", lat:23.609966, lng:90.487699, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Mojibur Store (Bangla Bazar)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/115/1702194", lat:23.611792, lng:90.487785, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"J R Telecom", retailer:"", phone:"", address:"Banglabazar", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/341/1116", lat:23.609911, lng:90.489009, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Shihabul Store", retailer:"", phone:"", address:"deovog", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/6137", lat:23.575313, lng:90.513183, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Tanmoy", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Modina store (1 No Baburail)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/199547", lat:23.605808, lng:90.503047, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Asadullah", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Amir Chan Store", retailer:"", phone:"1902281513", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/181721", lat:23.586506, lng:90.502572, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Rabbi", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Naim Saddam Conf.", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1709420", lat:23.609715, lng:90.493251, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Rayhan Store (G)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197605", lat:23.571151, lng:90.520243, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Nurun Naher Store", retailer:"", phone:"1782261612", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/341/1702277", lat:23.607972, lng:90.502565, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Apon", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Bismillah Store. ( Jim khana)", retailer:"Ripon", phone:"1727389825", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2210358", lat:23.609475, lng:90.501497, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Salma Store 1", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/199331", lat:23.577790, lng:90.507943, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Rafa Varieties Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/200/220457", lat:23.575516, lng:90.511263, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Jisan Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/200/220853", lat:23.609166, lng:90.487549, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Abdur Rahman store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/199397", lat:23.571846, lng:90.517431, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Rayan Store", retailer:"Rony", phone:"1628522993", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1607546", lat:23.608543, lng:90.495375, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Mohin store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/184222", lat:23.596353, lng:90.497045, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Abedia store (khoarpotti. Nitaiganj)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/199/1353", lat:23.607550, lng:90.502927, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Abu Siddik store (Nagbari)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197583", lat:23.616252, lng:90.505566, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Rifat Enterprise", retailer:"", phone:"1716429644", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/184565", lat:23.596553, lng:90.455861, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Modina Coffee House (Park)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/182470", lat:23.616155, lng:90.504645, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Kobir Store", retailer:"", phone:"", address:"Shah Ali Market", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/181394", lat:23.587722, lng:90.479158, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Mridha Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/184497", lat:23.565516, lng:90.470150, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Katabon & Cong", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198276", lat:23.615967, lng:90.505376, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Mohoshin Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/UG/300/2200454", lat:23.594086, lng:90.469334, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"M/S Tanha Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2313183", lat:23.594134, lng:90.469285, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Matri Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/183776", lat:23.614783, lng:90.500144, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Nasim Store (Gopchor Mosjid)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/181801", lat:23.615240, lng:90.491378, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"M/S. Jannat Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/199003", lat:23.587702, lng:90.479158, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Parvez store (Tan Bajar)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/191287", lat:23.615165, lng:90.504294, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Tonu Store (G)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198284", lat:23.615160, lng:90.504495, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Tanha Store & Telecom Centre", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1606828", lat:23.587726, lng:90.479156, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Jaheed store (Hatkhola)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1709799", lat:23.610031, lng:90.482691, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Tarek store (Tanbazar ghat)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1710905", lat:23.613109, lng:90.505557, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Amir Hossain Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/191780", lat:23.614933, lng:90.487991, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Katabon & Cong", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/180835AA", lat:23.615967, lng:90.505376, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Giash Uddin Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1710395", lat:23.612800, lng:90.503650, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Bilal Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198055", lat:23.615221, lng:90.496987, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Cafe Shahjalal (Lonch that)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/UG/200/2200401", lat:23.615947, lng:90.505379, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Touhid Store (Beparipara)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/182293", lat:23.611176, lng:90.495246, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Saddam Store (1 No Kheal Ghat)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/115/1600366", lat:23.607231, lng:90.500600, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Moin store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/115/1701722", lat:23.613009, lng:90.493938, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Saymon Store (2no Baburail)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/1905784", lat:23.611338, lng:90.499245, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Rakib Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/183616", lat:23.609681, lng:90.491545, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Amena Confectionary", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2210557", lat:23.615978, lng:90.493097, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Messrs Janokallan Enterprise", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197626", lat:23.615488, lng:90.496587, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Babu Telecom", retailer:"", phone:"1911119101", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/183498", lat:23.601515, lng:90.490955, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Mayer Doa store (Daovhog Madrashar Poschim Nagor)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/183800", lat:23.617297, lng:90.488632, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Mayer Doa (Daovhog Madrasha)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1175", lat:23.616417, lng:90.489142, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Taher Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198268", lat:23.607932, lng:90.502133, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Barira Store", retailer:"", phone:"", address:"Dewanbari", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1710099", lat:23.607847, lng:90.483208, ase:"Nishat Rahman Chowdhury", route:"Hajipara", mdr:"Rabbi Islam", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Shofiullah Traders", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2415812", lat:23.594086, lng:90.469334, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Nadim Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2415997", lat:23.565538, lng:90.470166, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"A+ Verities Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2415930", lat:23.563585, lng:90.457587, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Moon light Night & Cosmetics", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/196054", lat:23.615171, lng:90.491221, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Chandpur Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/181123", lat:23.615474, lng:90.496465, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Shahjalal Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1606806", lat:23.617946, lng:90.490060, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Bhai Bhai Telecom", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/181127", lat:23.606625, lng:90.431314, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Israt varitise store (Chor sayedpur)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/270/1710369", lat:23.579541, lng:90.505917, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Rubel Verities Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198066", lat:23.594086, lng:90.469334, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Banoful & Co", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/200/220522", lat:23.614575, lng:90.494734, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Mokka Family Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/UG/300/2201177", lat:23.594086, lng:90.469334, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Dipa Bakers", retailer:"", phone:"1742746957", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/222206", lat:23.606700, lng:90.486765, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Madbor Super shop -2", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/198526", lat:23.614859, lng:90.489562, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"A B Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2212464", lat:23.613001, lng:90.495188, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Rizoan Growsery Store (Bappi Chat tor)", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/2313814", lat:23.609882, lng:90.481658, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[14, 19, 24, 29, 34, 39]},
+{ shop:"Bismillah Khaddo Vandar", retailer:"", phone:"", address:"Hajipara", fridgeType:"PDF", fridgeCode:"CODF- DIIL/UG/300/2200398", lat:23.614892, lng:90.487876, ase:"Nishat Rahman Chowdhury", route:"", mdr:"Rabbi Islam", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Madina Telecom", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/110/181232", lat:23.614038, lng:90.502374, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Apon Bazar Super Shop", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/180564", lat:23.615695, lng:90.494258, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[11, 16, 21, 26, 31, 36]},
+{ shop:"Apon Bazar Super Shop", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197702", lat:23.615695, lng:90.494258, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Mohammadia store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/UG/300/2201081", lat:23.613612, lng:90.502398, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Othithi Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197426", lat:23.615753, lng:90.493602, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Irfan Super Shop", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/197403", lat:23.611401, lng:90.497404, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Shohag Store", retailer:"", phone:"", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/350/191336", lat:23.611390, lng:90.498497, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]},
+{ shop:"Mohammad Ali Store", retailer:"", phone:"1815856696", address:"", fridgeType:"PDF", fridgeCode:"CODF- DIIL/LR/280/184551", lat:23.609717, lng:90.500500, ase:"Nishat Rahman Chowdhury", route:"", mdr:"", monthlySales:[14, 19, 24, 29, 34, 39]},
+// SYNTAX FIX: Comma added here to separate the last Polar entry from the next one
+{ shop:"Sheikh Saadi Store", retailer:"", phone:"", address:"", fridgeType:"Igloo", fridgeCode:"", lat:23.610858, lng:90.504584, ase:"", route:"", mdr:"", monthlySales:[8, 13, 18, 23, 28, 33]},
+{ shop:"Priyo Store", retailer:"", phone:"", address:"", fridgeType:"Igloo", fridgeCode:"", lat:23.610954, lng:90.504469, ase:"", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Bonoful Bakery", retailer:"", phone:"", address:"Belissimo", fridgeType:"Bellissimo", fridgeCode:"", lat:23.613268, lng:90.501970, ase:"", route:"", mdr:"", monthlySales:[12, 17, 22, 27, 32, 37]},
+{ shop:"Supershop", retailer:"", phone:"", address:"Belissimo", fridgeType:"Bellissimo", fridgeCode:"", lat:23.608902, lng:90.500636, ase:"", route:"", mdr:"", monthlySales:[15, 20, 25, 30, 35, 40]},
+{ shop:"Ma Store", retailer:"", phone:"", address:"", fridgeType:"Igloo", fridgeCode:"", lat:23.608806, lng:90.500655, ase:"", route:"", mdr:"", monthlySales:[9, 14, 19, 24, 29, 34]},
+{ shop:"Mayer Doa", retailer:"", phone:"", address:"", fridgeType:"Igloo", fridgeCode:"", lat:23.613185, lng:90.499933, ase:"", route:"", mdr:"", monthlySales:[13, 18, 23, 28, 33, 38]},
+{ shop:"Samina Store", retailer:"", phone:"", address:"Savoy", fridgeType:"Savoy", fridgeCode:"", lat:23.609909, lng:90.496225, ase:"", route:"", mdr:"", monthlySales:[10, 15, 20, 25, 30, 35]},
+{ shop:"Rahim Store", retailer:"", phone:"", address:"Lovello", fridgeType:"Lovello", fridgeCode:"", lat:23.609813, lng:90.494910, ase:"", route:"", mdr:"", monthlySales:[17, 22, 27, 32, 37, 42]}
+];
+
+    /* ====== 2) Map + layers (offline tiles optional) ====== */
+    const colors = {
+      polar:"red", own:"green", igloo:"lightblue", savoy:"blue",
+      zaandzee:"purple", bellisimo:"orange", lavelo:"pink", competitor:"gray"
+    };
+
+    function typeFrom(fridgeType){
+      const s=(fridgeType||"").toLowerCase();
+      if(s.includes("pdf") || s.includes("polar")) return "polar"; // your Polar fridge
+      if(s.includes("own")||s.includes("retailer")||s.includes("owner")) return "own";
+      if(s.includes("igloo")) return "igloo";
+      if(s.includes("savoy")) return "savoy";
+      if(s.includes("za") && s.includes("zee")) return "zaandzee";
+      if(s.includes("bell")) return "bellisimo";
+      if(s.includes("lavelo")||s.includes("lovello")) return "lavelo";
+      return "competitor";
+    }
+
+    const monthNames=["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+    let map = L.map('map').setView([23.60, 90.50], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    let markers = L.layerGroup().addTo(map);
+    let heatLayer = L.heatLayer([], {radius: 25, blur: 15}).addTo(map);
+    let isHeatmapActive = false;
+
+    /* ====== 3) Filter, Search, and Map Logic ====== */
+
+    function getShopHtml(shopData) {
+      const type = typeFrom(shopData.fridgeType);
+      const color = colors[type];
+      return `
+        <div style="padding:10px;">
+          <h3 style="margin:0;color:${color}">${shopData.shop}</h3>
+          <p style="margin:4px 0 0 0;font-size:13px;">${shopData.address || 'N/A'}</p>
+          <p style="margin:0;font-size:12px;color:gray;">Type: <b>${shopData.fridgeType}</b> | Code: <b>${shopData.fridgeCode || 'N/A'}</b></p>
+          <button class="visit-btn" onclick="showDetails(${shopData.lat}, ${shopData.lng})">View Details</button>
+        </div>
+      `;
+    }
+
+    function createCustomMarker(type) {
+      const color = colors[type];
+      return L.divIcon({
+        className: 'custom-div-icon',
+        html: `<div style="background-color:${color};width:12px;height:12px;border-radius:50%;border:2px solid white;box-shadow:0 0 4px rgba(0,0,0,0.5);"></div>`,
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      });
+    }
+
+    function updateMapMarkers(data) {
+      markers.clearLayers();
+      const newHeatPoints = [];
+
+      data.forEach(shopData => {
+        const type = typeFrom(shopData.fridgeType);
+        const icon = createCustomMarker(type);
+        const marker = L.marker([shopData.lat, shopData.lng], { icon: icon })
+          .bindPopup(getShopHtml(shopData));
+
+        marker.on('click', () => {
+          showDetails(shopData);
+        });
+        markers.addLayer(marker);
+
+        // Add to heatmap data if monthlySales exists
+        if (shopData.monthlySales && shopData.monthlySales.length > 0) {
+          // Use the sales data for the selected month (index 0-5)
+          const monthIndex = parseInt(document.getElementById('monthSlider').value);
+          const salesValue = shopData.monthlySales[monthIndex] || 0;
+          // Lat, Lng, Intensity. Normalizing intensity (e.g., divide by a max expected value, like 45)
+          newHeatPoints.push([shopData.lat, shopData.lng, salesValue / 45]);
+        }
+      });
+
+      // Update heatmap layer
+      heatLayer.setLatLngs(newHeatPoints);
+    }
+
+    // Combine filter and search logic
+    function getFilteredAndSearchedData() {
+      const search = (document.getElementById('searchBox').value || '').toLowerCase();
+      const activeFilters = [];
+      document.querySelectorAll('.filters input[type="checkbox"]').forEach(checkbox => {
+        if (checkbox.checked) {
+          activeFilters.push(checkbox.id);
+        }
+      });
+
+      return polarData.filter(shopData => {
+        const type = typeFrom(shopData.fridgeType);
+        const matchesFilter = activeFilters.includes(type);
+
+        const shopText = `${shopData.shop} ${shopData.retailer} ${shopData.phone} ${shopData.address} ${shopData.fridgeType} ${shopData.fridgeCode} ${shopData.ase} ${shopData.route} ${shopData.mdr}`.toLowerCase();
+        const matchesSearch = shopText.includes(search);
+
+        return matchesFilter && matchesSearch;
+      });
+    }
+
+    function applyFilters() {
+      const filteredData = getFilteredAndSearchedData();
+      updateMapMarkers(filteredData);
+    }
+
+    function applySearch() {
+      const filteredData = getFilteredAndSearchedData();
+      updateMapMarkers(filteredData);
+    }
+
+    // Initial map load
+    applyFilters();
+
+    /* ====== 4) Heatmap Logic ====== */
+
+    function toggleHeatmap() {
+      isHeatmapActive = !isHeatmapActive;
+      if (isHeatmapActive) {
+        markers.removeFrom(map);
+        heatLayer.addTo(map);
+        document.querySelector('.btn.ghost').textContent = 'Toggle Markers';
+      } else {
+        heatLayer.removeFrom(map);
+        markers.addTo(map);
+        document.querySelector('.btn.ghost').textContent = 'Toggle Heatmap';
+      }
+    }
+
+    function updateMonthlyHeat() {
+      const slider = document.getElementById('monthSlider');
+      const label = document.getElementById('monthLabel');
+      const monthIndex = parseInt(slider.value);
+      label.textContent = monthNames[monthIndex];
+
+      // Re-run the update to refresh the heatmap data based on the new month
+      if (isHeatmapActive) {
+        applyFilters();
+      }
+    }
+
+    // Initial month label update
+    document.getElementById('monthLabel').textContent = monthNames[document.getElementById('monthSlider').value];
+
+    /* ====== 5) Details Panel Logic ====== */
+
+    function showDetails(shopData) {
+      const detailsPanel = document.getElementById('details');
+      const type = typeFrom(shopData.fridgeType);
+      const color = colors[type];
+
+      detailsPanel.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h2 style="margin:0;color:${color}">${shopData.shop}</h2>
+          <button class="btn ghost" onclick="hideDetails()">Close</button>
+        </div>
+        <hr style="border:0;border-top:1px solid #eee;margin:8px 0;">
+
+        <img class="shopfront" src="https://via.placeholder.com/300x150.png?text=Shop+Image+N/A" alt="Shop Front">
+
+        <h3 style="margin:12px 0 6px 0;">Key Information</h3>
+        <p style="margin:4px 0;"><b>Address:</b> ${shopData.address || 'N/A'}</p>
+        <p style="margin:4px 0;"><b>Phone:</b> ${shopData.phone || 'N/A'}</p>
+        <p style="margin:4px 0;"><b>Retailer:</b> ${shopData.retailer || 'N/A'}</p>
+        <p style="margin:4px 0;"><b>Fridge Type:</b> ${shopData.fridgeType || 'N/A'}</p>
+        <p style="margin:4px 0;"><b>Fridge Code:</b> ${shopData.fridgeCode || 'N/A'}</p>
+        <p style="margin:4px 0;"><b>Sales Rep (ASE):</b> ${shopData.ase || 'N/A'}</p>
+        <p style="margin:4px 0;"><b>Route:</b> ${shopData.route || 'N/A'}</p>
+        <p style="margin:4px 0;"><b>MDR:</b> ${shopData.mdr || 'N/A'}</p>
+
+        <h3 style="margin:12px 0 6px 0;">Quick Stats (Simulated)</h3>
+        <span class="chip">YTD Sales: $${(shopData.monthlySales.reduce((a,b) => a + b, 0) * 100).toFixed(0)}</span>
+        <span class="chip">Last Visit: 2 days ago</span>
+        <span class="chip">Next Visit Due: Oct 30</span>
+
+        <h3 style="margin:12px 0 6px 0;">Sales Trend</h3>
+        <canvas id="salesChart" height="150"></canvas>
+
+        <div style="text-align:center; margin-top:15px;">
+          <button class="visit-btn" onclick="alert('Simulating visit planning for ${shopData.shop}')">Plan Visit</button>
+        </div>
+      `;
+
+      detailsPanel.classList.add('active');
+
+      // Add sales trend chart
+      new Chart(document.getElementById('salesChart'), {
+        type: 'line',
+        data: {
+          labels: monthNames.slice(0, shopData.monthlySales.length),
+          datasets: [{
+            label: 'This Year Sales (Units/Taka)',
+            data: shopData.monthlySales,
+            borderColor: color,
+            tension: 0.1,
+            fill: false
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: { y: { beginAtZero: true } }
+        }
+      });
+    }
+
+    function hideDetails() {
+      document.getElementById('details').classList.remove('active');
+    }
+
+    /* ====== 6) Accordion and Comparison Chart Logic ====== */
+
+    function toggleAccordion(button) {
+      button.classList.toggle("active");
+      const panel = button.nextElementSibling;
+      if (panel.style.display === "block") {
+        panel.style.display = "none";
+      } else {
+        panel.style.display = "block";
+        if (button.textContent.includes('Sales Comparison')) {
+          renderComparisonChart();
+        }
+      }
+    }
+
+    function renderComparisonChart() {
+      // Dummy data for comparison chart (Simulated)
+      const thisYearSales = [150, 200, 250, 300, 350, 400];
+      const lastYearSales = [140, 180, 230, 280, 310, 370];
+
+      new Chart(document.getElementById('comparisonChart'), {
+        type: 'bar',
+        data: {
+          labels: monthNames.slice(0, thisYearSales.length),
+          datasets: [
+            {
+              label: 'This Year',
+              data: thisYearSales,
+              backgroundColor: colors.polar
+            },
+            {
+              label: 'Last Year',
+              data: lastYearSales,
+              backgroundColor: 'lightgray'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { beginAtZero: true, title: { display: true, text: 'Sales (Taka x 100)' } }
+          }
+        }
+      });
+    }
+  </script>
+</body>
+</html>
